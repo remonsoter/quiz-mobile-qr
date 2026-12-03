@@ -1,1 +1,134 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>دخول اللاعب | تحدي المعرفة</title>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: 'Cairo', sans-serif; }
+    body {
+      margin: 0; min-height: 100vh; padding: 18px;
+      background: radial-gradient(circle at top, #1e1b4b, #070b14 65%);
+      color: #f8fafc; display: flex; justify-content: center; align-items: center;
+    }
+    .card {
+      width: 100%; max-width: 460px; padding: 22px; border-radius: 22px;
+      background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16);
+      backdrop-filter: blur(18px);
+    }
+    input {
+      width: 100%; padding: 13px; border-radius: 13px;
+      border: 1px solid rgba(255,255,255,0.18); background: rgba(15,23,42,0.9);
+      color: #fff; font-size: 1rem; margin-top: 8px;
+    }
+    .btn {
+      width: 100%; margin-top: 14px; padding: 14px; border: none; border-radius: 14px;
+      background: linear-gradient(135deg, #16a34a, #059669); color: #fff;
+      font-size: 1.08rem; font-weight: 800; cursor: pointer;
+    }
+    .opt-btn {
+      width: 100%; margin-top: 10px; padding: 15px; border-radius: 15px;
+      border: 2px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.08);
+      color: #fff; font-size: 1.08rem; font-weight: 700; text-align: right; cursor: pointer;
+    }
+    .opt-btn.selected { border-color: #38bdf8; background: rgba(56,189,248,0.25); }
+    .hidden { display: none !important; }
+    .status { font-size: 0.9rem; color: #bae6fd; margin-top: 10px; text-align: center; }
+  </style>
+</head>
+<body>
+<div class="card">
+  <div id="joinBox">
+    <h2 style="margin:0 0 6px;">🎮 دخول لاعب فردي</h2>
+    <div style="color:#94a3b8; font-size:0.9rem;">اكتب اسمك للعب لوحدك من موبايلك</div>
 
+    <label style="display:block; margin-top:12px; font-size:0.88rem; color:#cbd5e1;">كود الغرفة</label>
+    <input type="text" id="roomInput" placeholder="QR-1234" />
+
+    <label style="display:block; margin-top:10px; font-size:0.88rem; color:#cbd5e1;">اسمك كلاعب</label>
+    <input type="text" id="nameInput" placeholder="اكتب اسمك هنا..." />
+
+    <button class="btn" onclick="joinRoom()">انضم للعب الآن</button>
+    <div class="status" id="joinStatus"></div>
+  </div>
+
+  <div id="playBox" class="hidden">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <strong id="playerTitle">اللاعب: -</strong>
+      <span id="scoreBadge" style="color:#facc15; font-weight:900;">0 نقطة</span>
+    </div>
+    <div id="qHeader" style="color:#94a3b8; font-size:0.86rem; margin-top:8px;">بانتظار السؤال التالي من الشاشة...</div>
+    <div id="qText" style="font-size:1.18rem; font-weight:800; margin:10px 0 14px; line-height:1.5;"></div>
+    <div id="optsBox"></div>
+    <div class="status" id="feedbackText"></div>
+  </div>
+</div>
+
+<script>
+  const params = new URLSearchParams(location.search);
+  const initialRoom = params.get('room') || '';
+  document.getElementById('roomInput').value = initialRoom;
+
+  let peer = null;
+  let hostConn = null;
+  let playerName = '';
+  let answeredThisQ = false;
+
+  function joinRoom() {
+    const room = document.getElementById('roomInput').value.trim().toUpperCase();
+    const name = document.getElementById('nameInput').value.trim();
+    if (!room || !name) {
+      document.getElementById('joinStatus').textContent = '⚠️ من فضلك أدخل كود الغرفة واسمك.';
+      return;
+    }
+    playerName = name;
+    document.getElementById('joinStatus').textContent = '⏳ جاري الاتصال بالشاشة...';
+
+    peer = new Peer();
+    peer.on('open', () => {
+      const hostId = 'TVQUIZ-' + room.replace(/[^A-Z0-9]/gi, '');
+      hostConn = peer.connect(hostId);
+      hostConn.on('open', () => {
+        hostConn.send({ type: 'join', playerName: name });
+      });
+      hostConn.on('data', (msg) => {
+        if (msg.type === 'joined') {
+          document.getElementById('joinBox').classList.add('hidden');
+          document.getElementById('playBox').classList.remove('hidden');
+          document.getElementById('playerTitle').textContent = '🧑 ' + playerName;
+        } else if (msg.type === 'question') {
+          answeredThisQ = false;
+          document.getElementById('qHeader').textContent = `سؤال ${msg.qIndex} / ${msg.total}`;
+          document.getElementById('qText').textContent = msg.question;
+          document.getElementById('feedbackText').textContent = '';
+          const box = document.getElementById('optsBox');
+          box.innerHTML = '';
+          msg.options.forEach(opt => {
+            const b = document.createElement('button');
+            b.className = 'opt-btn';
+            b.textContent = opt;
+            b.onclick = () => {
+              if (answeredThisQ) return;
+              answeredThisQ = true;
+              b.classList.add('selected');
+              document.querySelectorAll('.opt-btn').forEach(x => x.disabled = true);
+              hostConn.send({ type: 'answer', playerName, option: opt });
+              document.getElementById('feedbackText').textContent = 'تم إرسال إجابتك ✓';
+            };
+            box.appendChild(b);
+          });
+        } else if (msg.type === 'result') {
+          document.getElementById('scoreBadge').textContent = msg.totalScore + ' نقطة';
+          document.getElementById('feedbackText').textContent = msg.isRight ? '✅ إجابة صحيحة!' : '❌ إجابة غير صحيحة';
+        }
+      });
+    });
+    peer.on('error', () => {
+      document.getElementById('joinStatus').textContent = '⚠️ تعذر الاتصال بالغرفة؛ تأكد من كود الغرفة والإنترنت.';
+    });
+  }
+</script>
+</body>
+</html>
